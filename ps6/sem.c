@@ -20,6 +20,7 @@ void sem_init(struct sem *s, int count) {
 int sem_try(struct sem *s){
     int ok = 0;
     spin_lock(&s->lock);
+    // critical section
     if (s->count > 0) {
         s->count--;
         ok = 1;
@@ -32,13 +33,16 @@ void sem_wait (struct sem *s) {
     sigset_t usr1, oldmask, suspmask;
     
     sigemptyset(&usr1);
+    // {SIGUSR1}
     sigaddset(&usr1, SIGUSR1);
+    // block SIGUSR1 and save old mask
     sigprocmask(SIG_BLOCK, &usr1, &oldmask);
-
     suspmask = oldmask;
-    sigdelset(&suspmask, SIGUSR1); // mask used while sleeping
+    // sleep mask lol
+    sigdelset(&suspmask, SIGUSR1);
     while (1) {
         spin_lock(&s->lock);
+        // critical section
         if (s->count > 0) {
             s->count--;
             spin_unlock(&s->lock);
@@ -49,9 +53,10 @@ void sem_wait (struct sem *s) {
         s->sleeps[my_procnum]++;
         spin_unlock(&s->lock);
 
-
+        // sleep + responsive to SIGUSR1
         sigsuspend(&suspmask);
     }
+    // reset mask
     sigprocmask(SIG_SETMASK, &oldmask, NULL);
 }
 
@@ -60,16 +65,18 @@ void sem_inc(struct sem *s) {
     int n = 0;
 
     spin_lock(&s->lock);
+    // critical section
     s->count++;
     for(int i = 0; i < N_PROC; i++) {
         if (s->waiting[i]) {
             s->waiting[i] = 0;
             s->wakes[i]++;
-            n++;
             to_wake[n] = s->pid[i];
+            n++;
         }
     }
     spin_unlock(&s->lock);
+    // notify sleaping processes
     for (int i = 0; i < n; i++) {
         kill(to_wake[i], SIGUSR1);
     }
